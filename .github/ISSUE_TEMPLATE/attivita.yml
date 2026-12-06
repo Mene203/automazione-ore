@@ -1,0 +1,34 @@
+name: Attività
+description: Crea un'attività tracciabile nel Project AIRA.
+title: "[ATTIVITÀ] "
+body:
+  - type: textarea
+    id: descrizione
+    attributes:
+      label: Descrizione
+      description: Indicare il risultato atteso e i criteri per considerare conclusa l'attività.
+      placeholder: Descrivere l'attività...
+    validations:
+      required: true
+  - type: dropdown
+    id: ruolo_pianificato
+    attributes:
+      label: Ruolo pianificato
+      description: Ruolo prevalente previsto per questa Issue. Non determina il ruolo delle ore consuntivate.
+      options:
+        - Responsabile
+        - Amministratore
+        - Analista
+        - Progettista
+        - Programmatore
+        - Verificatore
+    validations:
+      required: true
+  - type: input
+    id: stima_in_ore
+    attributes:
+      label: Stima in ore
+      description: Stima complessiva dell'attività, in ore decimali (es. 4 oppure 2,5).
+      placeholder: "es. 4"
+    validations:
+      required: false
