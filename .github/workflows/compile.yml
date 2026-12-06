@@ -8,6 +8,7 @@ on:
       # termini.txt viene aggiornato e salvato dal bot: una sua modifica non deve
       # far ripartire il workflow, altrimenti si crea un ciclo di esecuzioni.
       - '!.github/scripts/termini.txt'
+      - '!.github/scripts/time-tracking/**'
       - '.github/workflows/compile.yml'
   pull_request:
     branches:
@@ -15,7 +16,9 @@ on:
     paths:
       - 'src/**'
       - '.github/scripts/**'
+      - '.github/workflows/compile.yml'
       - '!.github/scripts/termini.txt'
+      - '!.github/scripts/time-tracking/**'
   workflow_dispatch:
 
 permissions:
@@ -80,11 +83,14 @@ jobs:
 
           if [ "$compile_all" = false ]; then
             changed=$(git diff --name-only "$range") || compile_all=true
-            # Una modifica al workflow richiede la ricompilazione completa.
-            if grep -q '^\.github/workflows/' <<<"$changed"; then compile_all=true; fi
-            # Anche le modifiche ai termini del glossario (o allo script che li marca)
-            # riguardano tutti i documenti.
-            if grep -qE '^(\.github/scripts/|src/Documentazione interna/Glossario/chapter/termini\.tex$)' <<<"$changed"; then
+            # Una modifica al workflow LaTeX richiede la ricompilazione completa.
+            if grep -q '^\.github/workflows/compile\.yml$' <<<"$changed"; then
+              compile_all=true
+            fi
+            # Le modifiche agli script del Glossario (escluso il modulo time-tracking)
+            # o al file termini.tex riguardano tutti i documenti.
+            changed_for_latex=$(grep -v '^\.github/scripts/time-tracking/' <<<"$changed" || true)
+            if grep -qE '^(\.github/scripts/|src/Documentazione interna/Glossario/chapter/termini\.tex$)' <<<"$changed_for_latex"; then
               compile_all=true
             fi
           fi
