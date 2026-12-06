@@ -8,6 +8,7 @@ on:
       # termini.txt viene aggiornato e salvato dal bot: una sua modifica non deve
       # far ripartire il workflow, altrimenti si crea un ciclo di esecuzioni.
       - '!.github/scripts/termini.txt'
+      - '!.github/scripts/time-tracking/**'
       - '.github/workflows/compile.yml'
   pull_request:
     branches:
@@ -15,7 +16,9 @@ on:
     paths:
       - 'src/**'
       - '.github/scripts/**'
+      - '.github/workflows/compile.yml'
       - '!.github/scripts/termini.txt'
+      - '!.github/scripts/time-tracking/**'
   workflow_dispatch:
 
 permissions:
@@ -34,11 +37,25 @@ jobs:
   build-and-push:
     runs-on: ubuntu-latest
     steps:
-      # Token del bot (GitHub App nella bypass list del ruleset).
-      # Serve solo quando il workflow deve fare la push su main.
+      # Verifica se questa repository dispone delle credenziali della GitHub App.
+      - name: Verifica credenziali della GitHub App
+        id: app-config
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+        run: |
+          if [[ -n "$APP_ID" && -n "$APP_PRIVATE_KEY" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Nell'ambiente originale usa 13oolean-bot per il push su main.
+      # Nella repository personale usa il GITHUB_TOKEN come fallback.
       - name: Generazione del token del bot
         id: app-token
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        if: steps.app-config.outputs.available == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         uses: actions/create-github-app-token@v1
         with:
           app-id: ${{ secrets.APP_ID }}
@@ -48,8 +65,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          # Su main usa il token del bot, così la push supera il ruleset;
-          # negli altri casi (PR, altri branch) usa il GITHUB_TOKEN standard.
           token: ${{ steps.app-token.outputs.token || github.token }}
 
       - name: Individuazione dei documenti da compilare
@@ -80,11 +95,14 @@ jobs:
 
           if [ "$compile_all" = false ]; then
             changed=$(git diff --name-only "$range") || compile_all=true
-            # Una modifica al workflow richiede la ricompilazione completa.
-            if grep -q '^\.github/workflows/' <<<"$changed"; then compile_all=true; fi
-            # Anche le modifiche ai termini del glossario (o allo script che li marca)
-            # riguardano tutti i documenti.
-            if grep -qE '^(\.github/scripts/|src/Documentazione interna/Glossario/chapter/termini\.tex$)' <<<"$changed"; then
+            # Una modifica al workflow LaTeX richiede la ricompilazione completa.
+            if grep -q '^\.github/workflows/compile\.yml$' <<<"$changed"; then
+              compile_all=true
+            fi
+            # Le modifiche agli script del Glossario (escluso il modulo time-tracking)
+            # o al file termini.tex riguardano tutti i documenti.
+            changed_for_latex=$(grep -v '^\.github/scripts/time-tracking/' <<<"$changed" || true)
+            if grep -qE '^(\.github/scripts/|src/Documentazione interna/Glossario/chapter/termini\.tex$)' <<<"$changed_for_latex"; then
               compile_all=true
             fi
           fi
@@ -238,13 +256,19 @@ jobs:
       - name: Commit e push dei PDF (solo su main)
         if: steps.detect.outputs.count != '0' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
-          # Firma i commit con l'identità del bot, così su GitHub compaiono con il badge "bot".
-          BOT_ID=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "${BOT_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
+          # Mantiene l'identità della GitHub App nell'ambiente originale.
+          # Nella repository di test usa l'identità di GitHub Actions.
+          if [[ -n "$APP_SLUG" ]]; then
+            BOT_ID=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)
+            git config user.name "${APP_SLUG}[bot]"
+            git config user.email "${BOT_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          fi
 
           # Annulla le marcature del glossario nei sorgenti: nel repository restano puliti.
           git checkout -- src
