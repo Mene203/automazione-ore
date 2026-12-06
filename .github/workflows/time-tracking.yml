@@ -1,0 +1,130 @@
+name: Gestione ore e Project AIRA
+
+on:
+  issues:
+    types: [opened, edited, reopened, closed]
+  issue_comment:
+    types: [created, edited, deleted]
+  pull_request:
+    types: [opened, reopened, ready_for_review, closed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+# Tutti gli eventi sono serializzati: ogni run rilegge l'intero registro e
+# aggiorna aggregati condivisi. La coda evita scritture concorrenti incoerenti.
+concurrency:
+  group: time-tracking-${{ github.repository }}
+  queue: max
+
+jobs:
+  time-tracking:
+    if: >-
+      (
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository
+      ) ||
+      github.event_name == 'issues' ||
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event_name == 'issue_comment' &&
+        github.event.comment.user.type != 'Bot' &&
+        (
+          github.event.action == 'deleted' ||
+          contains(github.event.comment.body, '/ore') ||
+          contains(github.event.changes.body.from, '/ore')
+        )
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Legge configurazione del Project
+        id: project-config
+        shell: bash
+        run: |
+          owner_type=$(python3 - <<'PY'
+          import tomllib
+          with open("pianificazione.toml", "rb") as f:
+              config = tomllib.load(f)
+          print(config["project"].get("owner_type", "user"))
+          PY
+          )
+          echo "owner_type=$owner_type" >> "$GITHUB_OUTPUT"
+
+      - name: Verifica credenziali GitHub App
+        id: app-config
+        if: steps.project-config.outputs.owner_type == 'organization'
+        shell: bash
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+        run: |
+          if [[ -n "$APP_ID" && -n "$APP_PRIVATE_KEY" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Crea token della GitHub App per Project organizzativo
+        id: app-token
+        if: steps.project-config.outputs.owner_type == 'organization' && steps.app-config.outputs.available == 'true'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-issues: read
+          permission-pull-requests: read
+          permission-organization-projects: write
+
+      # Per Project personali: PROJECTS_TOKEN (PAT classic con scope public_repo + project).
+      # Per Project organizzativi: GitHub App con organization-projects: write.
+      # Senza credenziali Project il workflow resta operativo in sola lettura:
+      # analizza /ore e pubblica i report, ma non aggiorna i campi del Project.
+      - name: Verifica disponibilità delle credenziali Project
+        id: project-auth
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ steps.project-config.outputs.owner_type }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          PROJECTS_TOKEN: ${{ secrets.PROJECTS_TOKEN }}
+        run: |
+          if [[ -n "$APP_TOKEN" || -n "$PROJECTS_TOKEN" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Project sync abilitato."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Nessun token Project configurato: verranno generati i report senza modificare il Project."
+          fi
+
+      - name: Verifica configurazione e test automatici
+        shell: bash
+        run: |
+          python3 --version
+          python3 .github/scripts/time-tracking/time_tracking.py --validate-config
+          python3 -m unittest discover -s .github/scripts/time-tracking -p 'test_*.py' -v
+
+      - name: Esegue la sincronizzazione e genera i report
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.PROJECTS_TOKEN || github.token }}
+          PROJECT_SYNC_ENABLED: ${{ steps.project-auth.outputs.enabled }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: python3 .github/scripts/time-tracking/time_tracking.py
+
+      - name: Carica i report del consuntivo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: consuntivo-ore-${{ github.run_number }}
+          path: reports/time-tracking/
+          if-no-files-found: ignore
+          retention-days: 30

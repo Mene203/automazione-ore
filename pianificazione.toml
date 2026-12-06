@@ -1,0 +1,94 @@
+# Configurazione dell'automazione ore 13oolean.
+# Project personale di test:
+# https://github.com/users/Mene203/projects/6
+
+[repository]
+full_name = "Mene203/automazione-ore"
+
+[project]
+owner = "Mene203"
+owner_type = "user" # user oppure organization
+number = 6
+
+[team]
+timezone = "Europe/Rome"
+max_hours_per_day = 8
+max_hours_per_entry = 12
+comment_end_grace_minutes = 30
+
+[team.members.FrancescoCirigliano]
+name = "Francesco Cirigliano"
+github = "FrancescoCirigliano"
+budget_hours = 95
+
+[team.members.Gabriele1004]
+name = "Gabriele Maria D'Amico"
+github = "Gabriele1004"
+budget_hours = 95
+
+[team.members.AndreaGuerra22]
+name = "Andrea Guerra"
+github = "AndreaGuerra22"
+budget_hours = 95
+
+[team.members.rplazzarotto]
+name = "Giacomo Lazzarotto"
+github = "rplazzarotto"
+budget_hours = 95
+
+[team.members.Mene203]
+name = "Davide Menegaldo"
+github = "Mene203"
+budget_hours = 95
+
+[team.members.TOSAT0]
+name = "Michele Tosato"
+github = "TOSAT0"
+budget_hours = 95
+
+[roles.Responsabile]
+rate_eur = 30.0
+
+[roles.Amministratore]
+rate_eur = 20.0
+
+[roles.Analista]
+rate_eur = 25.0
+
+[roles.Progettista]
+rate_eur = 25.0
+
+[roles.Programmatore]
+rate_eur = 15.0
+
+[roles.Verificatore]
+rate_eur = 15.0
+
+[budget]
+total_hours = 570
+total_eur = 11310.0
+period_start = 2026-11-04
+period_end = 2027-03-19
+hours_by_member_role = {}
+
+[budget.hours_by_role]
+Responsabile = 54
+Amministratore = 42
+Analista = 78
+Progettista = 96
+Programmatore = 162
+Verificatore = 138
+
+[fields]
+planned_role = "Ruolo"
+estimate = "Estimate"
+sprint = "Sprint"
+status = "Status"
+new_status = "Backlog"
+review_status = "In review"
+done_status = "Done"
+reopened_status = "Ready"
+pr_unmerged_status = "In progress"
+actual_hours = "Ore effettive"
+actual_cost = "Costo effettivo"
+remaining_hours = "Ore residue"
