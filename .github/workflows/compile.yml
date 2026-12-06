@@ -37,11 +37,35 @@ jobs:
   build-and-push:
     runs-on: ubuntu-latest
     steps:
+      # Verifica se questa repository dispone delle credenziali della GitHub App.
+      - name: Verifica credenziali della GitHub App
+        id: app-config
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+        run: |
+          if [[ -n "$APP_ID" && -n "$APP_PRIVATE_KEY" ]]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Nell'ambiente originale usa 13oolean-bot per il push su main.
+      # Nella repository personale usa il GITHUB_TOKEN come fallback.
+      - name: Generazione del token del bot
+        id: app-token
+        if: steps.app-config.outputs.available == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
       - name: Checkout del repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          token: ${{ github.token }}
+          token: ${{ steps.app-token.outputs.token || github.token }}
 
       - name: Individuazione dei documenti da compilare
         id: detect
@@ -231,9 +255,20 @@ jobs:
 
       - name: Commit e push dei PDF (solo su main)
         if: steps.detect.outputs.count != '0' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Mantiene l'identità della GitHub App nell'ambiente originale.
+          # Nella repository di test usa l'identità di GitHub Actions.
+          if [[ -n "$APP_SLUG" ]]; then
+            BOT_ID=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)
+            git config user.name "${APP_SLUG}[bot]"
+            git config user.email "${BOT_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          fi
 
           # Annulla le marcature del glossario nei sorgenti: nel repository restano puliti.
           git checkout -- src
