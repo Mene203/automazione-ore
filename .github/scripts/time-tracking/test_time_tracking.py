@@ -112,6 +112,12 @@ class FakeProject:
     def set_number(self, item, field, value):
         self.calls.append(("set_number", item, field, value))
 
+    def set_issue_number(self, issue_id, field, value):
+        self.calls.append(("set_issue_number", issue_id, field, value))
+
+    def clear_issue_field(self, issue_id, field):
+        self.calls.append(("clear_issue_field", issue_id, field))
+
     def clear_field(self, item, field):
         self.calls.append(("clear_field", item, field))
 
@@ -409,6 +415,8 @@ class IssueFormAndProjectTests(unittest.TestCase):
                                         "id": "ROLE",
                                         "name": "Ruolo",
                                         "dataType": "SINGLE_SELECT",
+                                        "isIssueField": False,
+                                        "issueField": None,
                                         "options": options[:6],
                                     },
                                     {
@@ -416,12 +424,15 @@ class IssueFormAndProjectTests(unittest.TestCase):
                                         "id": "EST",
                                         "name": "Estimate",
                                         "dataType": "NUMBER",
+                                        "isIssueField": False,
+                                        "issueField": None,
                                     },
                                     {
                                         "__typename": "ProjectV2IterationField",
                                         "id": "SPRINT",
                                         "name": "Sprint",
                                         "dataType": "ITERATION",
+                                        "isIssueField": False,
                                         "configuration": {"iterations": [], "completedIterations": []},
                                     },
                                     {
@@ -429,6 +440,8 @@ class IssueFormAndProjectTests(unittest.TestCase):
                                         "id": "STATUS",
                                         "name": "Status",
                                         "dataType": "SINGLE_SELECT",
+                                        "isIssueField": False,
+                                        "issueField": None,
                                         "options": options[6:],
                                     },
                                     *[
@@ -437,6 +450,13 @@ class IssueFormAndProjectTests(unittest.TestCase):
                                             "id": f"NUM_{name}",
                                             "name": name,
                                             "dataType": "NUMBER",
+                                            "isIssueField": True,
+                                            "issueField": {
+                                                "__typename": "IssueFieldNumber",
+                                                "id": f"ISSUE_NUM_{name}",
+                                                "name": name,
+                                                "dataType": "NUMBER",
+                                            },
                                         }
                                         for name in ["Ore effettive", "Costo effettivo", "Ore residue"]
                                     ],
@@ -450,6 +470,11 @@ class IssueFormAndProjectTests(unittest.TestCase):
         self.assertEqual(client.project.node_id, "PROJECT6")
         self.assertEqual(client.field("Ruolo")["dataType"], "SINGLE_SELECT")
         self.assertEqual(client.field("Sprint")["dataType"], "ITERATION")
+        self.assertTrue(client.field("Ore effettive")["isIssueField"])
+        self.assertEqual(
+            client.field("Ore effettive")["issueField"]["__typename"],
+            "IssueFieldNumber",
+        )
 
     def test_project_issue_items_filters_by_repository(self):
         class ItemsGitHub:
@@ -611,9 +636,9 @@ class ActualsAndReportTests(unittest.TestCase):
             }
         }
         tracking.sync_actuals(project, self.cfg, [], [], issue_nodes, 1)
-        self.assertIn(("set_number", "ITEM1", "Ore effettive", 0.0), project.calls)
-        self.assertIn(("set_number", "ITEM1", "Costo effettivo", 0.0), project.calls)
-        self.assertIn(("clear_field", "ITEM1", "Ore residue"), project.calls)
+        self.assertIn(("set_issue_number", "ISSUE1", "Ore effettive", 0.0), project.calls)
+        self.assertIn(("set_issue_number", "ISSUE1", "Costo effettivo", 0.0), project.calls)
+        self.assertIn(("clear_issue_field", "ISSUE1", "Ore residue"), project.calls)
 
     def test_issue_without_estimate_section_preserves_remaining_hours(self):
         project = FakeProject()
@@ -622,7 +647,7 @@ class ActualsAndReportTests(unittest.TestCase):
         }
         tracking.sync_actuals(project, self.cfg, [], [], issue_nodes, 1)
         self.assertFalse(
-            any(call[0] == "clear_field" and call[2] == "Ore residue" for call in project.calls)
+            any(call[0] == "clear_issue_field" and call[2] == "Ore residue" for call in project.calls)
         )
 
     def test_remaining_hours_recalculated_from_estimate(self):
@@ -649,9 +674,9 @@ class ActualsAndReportTests(unittest.TestCase):
             minutes=90,
         )
         tracking.sync_actuals(project, self.cfg, [entry], [], issue_nodes, 1)
-        self.assertIn(("set_number", "ITEM1", "Ore effettive", 1.5), project.calls)
-        self.assertIn(("set_number", "ITEM1", "Costo effettivo", 37.5), project.calls)
-        self.assertIn(("set_number", "ITEM1", "Ore residue", 2.5), project.calls)
+        self.assertIn(("set_issue_number", "ISSUE1", "Ore effettive", 1.5), project.calls)
+        self.assertIn(("set_issue_number", "ISSUE1", "Costo effettivo", 37.5), project.calls)
+        self.assertIn(("set_issue_number", "ISSUE1", "Ore residue", 2.5), project.calls)
 
     def test_reports_are_written_without_project_token(self):
         self.cfg["budget"]["hours_by_role"] = {

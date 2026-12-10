@@ -641,10 +641,31 @@ class ProjectClient:
                 fields(first: 100) {{
                   nodes {{
                     __typename
-                    ... on ProjectV2Field {{ id name dataType }}
-                    ... on ProjectV2SingleSelectField {{ id name dataType options {{ id name }} }}
+                    ... on ProjectV2Field {{
+                      id name dataType isIssueField
+                      issueField {{
+                        __typename
+                        ... on IssueFieldDate {{ id name dataType }}
+                        ... on IssueFieldMultiSelect {{ id name dataType }}
+                        ... on IssueFieldNumber {{ id name dataType }}
+                        ... on IssueFieldSingleSelect {{ id name dataType }}
+                        ... on IssueFieldText {{ id name dataType }}
+                      }}
+                    }}
+                    ... on ProjectV2SingleSelectField {{
+                      id name dataType isIssueField
+                      options {{ id name }}
+                      issueField {{
+                        __typename
+                        ... on IssueFieldDate {{ id name dataType }}
+                        ... on IssueFieldMultiSelect {{ id name dataType }}
+                        ... on IssueFieldNumber {{ id name dataType }}
+                        ... on IssueFieldSingleSelect {{ id name dataType }}
+                        ... on IssueFieldText {{ id name dataType }}
+                      }}
+                    }}
                     ... on ProjectV2IterationField {{
-                      id name dataType
+                      id name dataType isIssueField
                       configuration {{
                         iterations {{ id title startDate duration }}
                         completedIterations {{ id title startDate duration }}
@@ -687,14 +708,38 @@ class ProjectClient:
             config["fields"]["actual_cost"]: "NUMBER",
             config["fields"]["remaining_hours"]: "NUMBER",
         }
+        actual_issue_fields = {
+            norm(config["fields"][key])
+            for key in ("actual_hours", "actual_cost", "remaining_hours")
+        }
         problems = []
         for field_name, expected_type in expected.items():
             field_data = self.field(field_name)
             if field_data is None:
                 problems.append(f"campo mancante: {field_name}")
-            elif field_data.get("dataType") != expected_type:
+                continue
+
+            if field_data.get("dataType") != expected_type:
                 problems.append(
                     f"'{field_name}' è {field_data.get('dataType')}, atteso {expected_type}"
+                )
+
+            if norm(field_name) in actual_issue_fields:
+                issue_field = field_data.get("issueField") or {}
+                if field_data.get("isIssueField") is not True or not issue_field:
+                    problems.append(
+                        f"'{field_name}' deve essere un Issue field associato al Project"
+                    )
+                elif (
+                    issue_field.get("__typename") != "IssueFieldNumber"
+                    or issue_field.get("dataType") != "NUMBER"
+                ):
+                    problems.append(
+                        f"'{field_name}' non è un Issue field di tipo Number"
+                    )
+            elif field_data.get("isIssueField"):
+                problems.append(
+                    f"'{field_name}' deve essere un campo nativo del Project"
                 )
         for field_name, option in (
             (config["fields"]["planned_role"], next(iter(config["roles"]))),
@@ -720,7 +765,7 @@ class ProjectClient:
         if problems:
             raise TrackingError(
                 "Project non pronto per il consuntivo: " + "; ".join(problems)
-                + ". Aggiungere i campi numerici indicati in README-TIME-TRACKING.md."
+                + ". Verificare i campi nativi del Project e i tre Issue fields numerici."
             )
 
     def field(self, configured_name: str) -> dict[str, Any] | None:
@@ -821,6 +866,62 @@ class ProjectClient:
             }) { projectV2Item { id } }
           }
         """, project=self.project.node_id, item=item, field=field_data["id"], value=float(value))
+
+    def set_issue_number(
+        self, issue_id: str, field_name: str, value: float
+    ) -> None:
+        project_field = self.field(field_name)
+        issue_field = (project_field or {}).get("issueField") or {}
+
+        if not project_field or project_field.get("isIssueField") is not True:
+            raise TrackingError(
+                f"Il campo '{field_name}' non è un Issue field associato al Project"
+            )
+        if issue_field.get("__typename") != "IssueFieldNumber":
+            raise TrackingError(
+                f"Il campo Issue '{field_name}' non è di tipo Number"
+            )
+
+        self.gh.query("""
+          mutation($issue: ID!, $field: ID!, $value: Float!) {
+            setIssueFieldValue(input: {
+              issueId: $issue,
+              issueFields: [{
+                fieldId: $field,
+                numberValue: $value
+              }]
+            }) {
+              issue { id }
+            }
+          }
+        """, issue=issue_id, field=issue_field["id"], value=float(value))
+
+    def clear_issue_field(self, issue_id: str, field_name: str) -> None:
+        project_field = self.field(field_name)
+        issue_field = (project_field or {}).get("issueField") or {}
+
+        if not project_field or project_field.get("isIssueField") is not True:
+            raise TrackingError(
+                f"Il campo '{field_name}' non è un Issue field associato al Project"
+            )
+        if issue_field.get("__typename") != "IssueFieldNumber":
+            raise TrackingError(
+                f"Il campo Issue '{field_name}' non è di tipo Number"
+            )
+
+        self.gh.query("""
+          mutation($issue: ID!, $field: ID!) {
+            setIssueFieldValue(input: {
+              issueId: $issue,
+              issueFields: [{
+                fieldId: $field,
+                delete: true
+              }]
+            }) {
+              issue { id }
+            }
+          }
+        """, issue=issue_id, field=issue_field["id"])
 
     def set_select(self, item: str, field_name: str, option_name: str) -> None:
         field_data = self.field(field_name)
@@ -1235,18 +1336,20 @@ def sync_actuals(
         minutes, cost = totals[number]
         hours = minutes / 60
         fields = config["fields"]
-        project.set_number(item, fields["actual_hours"], hours)
-        project.set_number(item, fields["actual_cost"], cost)
+        project.set_issue_number(issue["id"], fields["actual_hours"], hours)
+        project.set_issue_number(issue["id"], fields["actual_cost"], cost)
         body = issue.get("body") or ""
         raw_estimate = extract_issue_section(body, "Stima in ore", "Ore stimate", "Estimate")
         estimate = estimate_from_body(body)
         if raw_estimate is None:
             if has_issue_section(body, "Stima in ore", "Ore stimate", "Estimate"):
-                project.clear_field(item, fields["remaining_hours"])
+                project.clear_issue_field(issue["id"], fields["remaining_hours"])
         elif estimate is None:
             print(f"::warning::Issue #{number}: stima non valida; Ore residue non aggiornate")
         else:
-            project.set_number(item, fields["remaining_hours"], estimate - hours)
+            project.set_issue_number(
+                issue["id"], fields["remaining_hours"], estimate - hours
+            )
 
 
 def resolve_current_issue(event: dict[str, Any], event_name: str) -> int | None:

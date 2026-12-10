@@ -48,7 +48,7 @@ Per un Project di organizzazione, la modalità prevista è una GitHub App instal
 
 ## Campi richiesti nel Project #6
 
-Il Project deve contenere i seguenti campi con i tipi indicati:
+Il Project deve contenere i seguenti campi nativi con i tipi indicati:
 
 | Campo | Tipo | Uso |
 |---|---|---|
@@ -56,11 +56,8 @@ Il Project deve contenere i seguenti campi con i tipi indicati:
 | `Estimate` | Number | Ore preventivate sull'Issue |
 | `Sprint` | Iteration | Sprint della pianificazione |
 | `Status` | Single select | Stato di lavorazione |
-| `Ore effettive` | Number | Totale ore valide per Issue |
-| `Costo effettivo` | Number | Costo delle ore valide per Issue |
-| `Ore residue` | Number | Stima meno ore effettive |
 
-Nel campo `Ruolo` devono esistere le sei opzioni configurate. In `Status` devono esistere `In review` e `Done`. I tre campi numerici di consuntivo vanno creati manualmente nel Project #6 prima di abilitare la sincronizzazione.
+Nel campo `Ruolo` devono esistere le sei opzioni configurate. In `Status` devono esistere `In review` e `Done`. I campi `Ore effettive`, `Costo effettivo` e `Ore residue` sono invece Issue fields definiti nelle impostazioni dell'account proprietario, con visibilità `Public`. Devono essere aggiunti alla vista del Project #6. Lo script li riconosce tramite `isIssueField` e aggiorna i valori sulla Issue con la mutazione GraphQL `setIssueFieldValue`; non sono campi numerici nativi Project V2.
 
 Lo script verifica nomi, tipi e opzioni prima di modificare il Project. Se un campo manca o ha un tipo errato, il workflow si interrompe con un errore esplicito.
 
